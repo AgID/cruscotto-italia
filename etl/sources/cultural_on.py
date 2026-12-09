@@ -147,7 +147,7 @@ LUOGHI_CAP_BASE = 30
 SPARQL_PAGE_SIZE = 2000
 SPARQL_SLEEP_BETWEEN_PAGES = 1.5
 SPARQL_TIMEOUT = 90
-SPARQL_MAX_RETRIES = 3
+SPARQL_MAX_RETRIES = 6   # 5 attese: 15+30+60+120+240s = ~8 min oltre ai timeout
 
 
 # =========================================================================
@@ -233,13 +233,16 @@ def _sparql_post(query: str, timeout: int = SPARQL_TIMEOUT) -> dict:
       - HTTP plain (non HTTPS che spesso ritorna 503)
       - GET con data-urlencode (POST funziona ma il WAF MiC e' piu' tollerante
         con GET su queste query semplici)
-      - Retry esponenziale su 503/timeout: 3 tentativi con backoff 5/10/20s
+      - Retry esponenziale su 5xx/timeout: SPARQL_MAX_RETRIES tentativi con
+        backoff 15/30/60/120/240s. Il 05/12/2026 l'endpoint MiC ha alternato
+        502 e read timeout per alcuni minuti: con 3 tentativi e attese di
+        5/10s l'ETL beni_culturali e' morto a pagina 147 su ~150 dopo 35 min
       - User-Agent identificabile per la collaborazione con il MiC
     """
     last_err = None
     for attempt in range(SPARQL_MAX_RETRIES):
         if attempt > 0:
-            backoff = 5 * (2 ** (attempt - 1))
+            backoff = 15 * (2 ** (attempt - 1))
             log.warning("cultural_on_sparql_retry", attempt=attempt, backoff_s=backoff,
                         last_err=str(last_err)[:200] if last_err else None)
             time.sleep(backoff)

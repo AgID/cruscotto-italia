@@ -69,13 +69,16 @@ TOLLERANZA = 2.5
 # (catasto_semestrale.sh, omi_semestrale.sh): il modulo non compare mai nel
 # comando. Non sono un'anomalia.
 SENZA_CRON_ATTESE = {"catasto_age", "classificazione_sismica", "censimento",
-                     "cultural_on", "dcat_catalog", "pendolarismo", "omi", "bdap"}
-# NB omi, catasto_age e bdap UN CRON CE L'HANNO: girano da uno script wrapper
-# (omi_semestrale.sh, catasto_semestrale.sh, bdap_sentinella.sh) e il parser qui sopra cerca
+                     "cultural_on", "dcat_catalog", "pendolarismo", "omi", "bdap",
+                     "beni_culturali"}
+# NB omi, catasto_age, bdap e beni_culturali UN CRON CE L'HANNO: girano da uno
+# script wrapper (omi_semestrale.sh, catasto_semestrale.sh, bdap_sentinella.sh,
+# beni_culturali_sentinella.sh) e il parser qui sopra cerca
 # "etl.sources.<nome>" nel comando, quindi non li vede. Stare in questa lista
 # li toglie pero' da ogni sorveglianza: il presidio e' il controllo di
-# contenuto (_check_omi sul semestre, _check_catasto e _check_bdap sullo stato
-# della sentinella), che verifica il dato invece dell'esecuzione.
+# contenuto (_check_omi sul semestre, _check_catasto, _check_bdap e
+# _check_beni_culturali sullo stato della sentinella), che verifica il dato
+# invece dell'esecuzione.
 
 
 def cadenze_da_cron() -> tuple[dict[str, float], dict[str, str]]:
@@ -476,15 +479,17 @@ _eta_bdap = _eta_massima("bdap/dettaglio/077014.json", lambda d: d.get("_data_do
 BDAP_NON_DISPONIBILE_GG = 3
 
 
-def _check_bdap(ora: datetime) -> str | None:
-    """Sentinella BDAP viva e senza errori, fonte non giu da troppo, dato recente.
+def _stato_sentinella(ora: datetime, rel: str, logfile: str, soglia_nd: int,
+                      fonte: str) -> str | None:
+    """Stato di una sentinella giornaliera (bdap, beni_culturali): viva, senza
+    errori, fonte non giu da piu di soglia_nd giorni.
 
-    Una fonte non disponibile da meno di BDAP_NON_DISPONIBILE_GG giorni non
-    grida: il fermo breve del portale MEF e' frequente e la sentinella
-    recupera da sola il giorno in cui torna.
+    Una fonte non disponibile da meno di soglia_nd giorni non grida: i fermi
+    brevi dei portali sono frequenti e la sentinella recupera da sola il
+    giorno in cui tornano.
     """
-    d = _leggi("_diagnostics/bdap_release.json")
-    log = "Controllare /var/log/cruscotto-etl/bdap-sentinella.log"
+    d = _leggi(rel)
+    log = f"Controllare {logfile}"
     if d is None:
         return f"stato della sentinella assente o illeggibile. {log}"
     eta = eta_giorni(d.get("ultimo_controllo"), ora)
@@ -500,10 +505,35 @@ def _check_bdap(ora: datetime) -> str | None:
         return f"ultimo controllo con esito errore: {d.get('ultimo_errore')}. {log}"
     elif esito == "fonte_non_disponibile":
         nd = eta_giorni(d.get("non_disponibile_dal"), ora)
-        if nd is not None and nd > BDAP_NON_DISPONIBILE_GG:
-            return (f"portale OpenBDAP non disponibile da {nd:.0f}gg "
-                    f"({d.get('ultimo_errore')}): dato fermo all'ultimo download. {log}")
-    return _eta_bdap(ora)
+        if nd is not None and nd > soglia_nd:
+            return (f"{fonte} non disponibile da {nd:.0f}gg "
+                    f"({d.get('ultimo_errore')}): dato fermo all'ultimo aggiornamento. {log}")
+    return None
+
+
+def _check_bdap(ora: datetime) -> str | None:
+    """Sentinella BDAP (portale OpenBDAP) e poi eta del download."""
+    return (_stato_sentinella(ora, "_diagnostics/bdap_release.json",
+                              "/var/log/cruscotto-etl/bdap-sentinella.log",
+                              BDAP_NON_DISPONIBILE_GG, "portale OpenBDAP")
+            or _eta_bdap(ora))
+
+
+# beni_culturali: dal 09/12/2026 sentinella giornaliera
+# (scripts/beni_culturali_sentinella.sh), aggiornamento dovuto dal giorno 5 di
+# ogni mese, ritentato ogni giorno finche' l'endpoint SPARQL MiC non risponde.
+_eta_beni_culturali = _eta_massima("beni_culturali/077014.json",
+                                   lambda d: d.get("_snapshot_date"),
+                                   40, "snapshot ArCo")
+BENI_CULTURALI_NON_DISPONIBILE_GG = 3
+
+
+def _check_beni_culturali(ora: datetime) -> str | None:
+    """Sentinella beni culturali (endpoint SPARQL MiC) e poi eta dello snapshot."""
+    return (_stato_sentinella(ora, "_diagnostics/beni_culturali_release.json",
+                              "/var/log/cruscotto-etl/beni_culturali-sentinella.log",
+                              BENI_CULTURALI_NON_DISPONIBILE_GG, "endpoint SPARQL MiC")
+            or _eta_beni_culturali(ora))
 
 
 # Elenco comuni ISTAT (08/10/2026): fino a quel giorno l'anagrafica leggeva il
@@ -568,6 +598,7 @@ CONTROLLI_CONTENUTO = {
     "bdap": _check_bdap,                                     # sentinella giornaliera
     "anncsu": _eta_massima("anncsu/077014.json", lambda d: d.get("_snapshot_date"),
                            50, "snapshot ANNCSU"),            # flusso mensile AdE
+    "beni_culturali": _check_beni_culturali,                 # sentinella giornaliera
     # annuali: anno del dato non piu vecchio di (anno corrente - ritardo)
     "istat_turismo": _anno_minimo("turismo/077014.json",
                                   lambda d: d["capacita_comune"]["anno"], 2, "capacita turistica"),

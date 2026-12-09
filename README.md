@@ -120,9 +120,10 @@ Orari in **ora italiana** (il cron della VM usa il fuso Europe/Rome), tranne i w
 | **Giornaliera** (09:30) | freshness check: esecuzione degli ETL e periodo del dato per fonte | cron VM AgID | automatico |
 | **Giornaliera** (03:40) | archivio locale dei file mensili ANAC BDNCP (`cig`, `aggiudicazioni`, `aggiudicatari`): `anac_archivio_mensile.sh` scarica i mesi nuovi, perché ANAC li espone solo per circa 7 mesi | cron VM AgID | automatico |
 | **Settimanale** (lunedì 04:00-06:00) | ANAC BDNCP (aggiudicazioni degli ultimi 12 mesi dall'archivio locale, una per CIG; importi oltre la spesa annua SIOPE del comune elencati a parte), PNRR, RUNTS, SIOPE, dashboard | cron VM AgID | automatico |
-| **Mensile** (giorno 5, 04:00-08:40) | anagrafica, SIOPE, ANNCSU, AGCOM banda larga, Cultural-ON, beni culturali, dashboard | cron VM AgID | automatico |
+| **Mensile** (giorno 5, 04:00-08:40) | anagrafica, SIOPE, ANNCSU, AGCOM banda larga, dashboard | cron VM AgID | automatico |
 | **Annuale** (1 feb / 1 apr / 1 lug, 04:00-14:00) | demografia POSAS e bilancio demografico, profilo Censimento, aria, ASIA, turismo, classificazione sismica, territorio, veicoli (CSV ACI da GitHub Actions), redditi IRPEF, immobili PA, dashboard | cron VM AgID | automatico |
 | **Annuale** (5 settembre, 04:00) | scuole MIUR (anno scolastico appena iniziato) | cron VM AgID | automatico |
+| **Mensile** (sentinella giornaliera 08:05) | beni culturali MiC (ArCo + Cultural-ON): `beni_culturali_sentinella.sh` considera dovuto l'aggiornamento dal giorno 5 di ogni mese; finché lo snapshot in produzione è più vecchio sonda l'endpoint SPARQL MiC e, se risponde, rigenera Cultural-ON e beni culturali, altrimenti riprova il giorno dopo | cron VM AgID | automatico |
 | **Trimestrale** (sentinella giornaliera 05:00) | opere pubbliche BDAP-MOP (MEF-RGS): `bdap_sentinella.sh` controlla ogni giorno la dimensione del dump CSV OpenBDAP e avvia l'ETL solo quando cambia (rilascio nuovo) o quando l'ultimo download ha più di 30 giorni; se il portale non risponde con il CSV la produzione resta invariata e si ritenta il giorno dopo | cron VM AgID | automatico |
 | **Semestrale** (sentinella giornaliera 03:00) | cartografia catastale AGE (particelle + fogli, 19 regioni): `catasto_semestrale.sh` confronta ogni giorno le dimensioni degli ZIP regionali AGE e scarica, verifica e rigenera solo le regioni con un rilascio nuovo | cron VM AgID | automatico |
 | **Semestrale** (sentinella giornaliera 03:20) | quotazioni OMI AGE (zone + perimetri): `omi_semestrale.sh` interroga ogni giorno l'elenco dei semestri pubblicati e avvia la raccolta solo quando ne compare uno nuovo (l'Agenzia pubblica entro il 15 marzo e il 15 ottobre, senza data fissa) | cron VM AgID | automatico |
@@ -435,7 +436,7 @@ Lo stesso principio guida il controllo automatico. Ogni mattina
 `scripts/etl/freshness_check.py` verifica, oltre all'esecuzione degli ETL,
 il **periodo del dato** delle fonti non giornaliere (`CONTROLLI_CONTENUTO`:
 età della data per le mensili, anno minimo atteso per le annuali, finestra
-di mesi per ANAC e stato dell'archivio giornaliero dei file BDNCP, stato delle sentinelle giornaliere per catasto e BDAP-MOP) e invia un allarme se resta indietro rispetto al
+di mesi per ANAC e stato dell'archivio giornaliero dei file BDNCP, stato delle sentinelle giornaliere per catasto, BDAP-MOP e beni culturali) e invia un allarme se resta indietro rispetto al
 calendario di pubblicazione della fonte. Dall'audit del 05/10/2026 gli ETL
 seguono queste regole: anni ed edizioni delle fonti risolti a runtime e mai
 scritti nel codice, cache con scadenza (o con il periodo nel nome),
