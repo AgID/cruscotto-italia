@@ -69,13 +69,13 @@ TOLLERANZA = 2.5
 # (catasto_semestrale.sh, omi_semestrale.sh): il modulo non compare mai nel
 # comando. Non sono un'anomalia.
 SENZA_CRON_ATTESE = {"catasto_age", "classificazione_sismica", "censimento",
-                     "cultural_on", "dcat_catalog", "pendolarismo", "omi"}
-# NB omi e catasto_age UN CRON CE L'HANNO: girano da uno script wrapper
-# (omi_semestrale.sh, catasto_semestrale.sh) e il parser qui sopra cerca
+                     "cultural_on", "dcat_catalog", "pendolarismo", "omi", "bdap"}
+# NB omi, catasto_age e bdap UN CRON CE L'HANNO: girano da uno script wrapper
+# (omi_semestrale.sh, catasto_semestrale.sh, bdap_sentinella.sh) e il parser qui sopra cerca
 # "etl.sources.<nome>" nel comando, quindi non li vede. Stare in questa lista
 # li toglie pero' da ogni sorveglianza: il presidio e' il controllo di
-# contenuto (_check_omi sul semestre, _check_catasto sullo stato della
-# sentinella), che verifica il dato invece dell'esecuzione.
+# contenuto (_check_omi sul semestre, _check_catasto e _check_bdap sullo stato
+# della sentinella), che verifica il dato invece dell'esecuzione.
 
 
 def cadenze_da_cron() -> tuple[dict[str, float], dict[str, str]]:
@@ -467,6 +467,45 @@ def _check_catasto(ora: datetime) -> str | None:
     return None
 
 
+# BDAP-MOP: dal 09/12/2026 non piu cron mensile ma sentinella giornaliera
+# (scripts/bdap_sentinella.sh), che avvia l'ETL solo se il dump MEF cambia
+# dimensione o se l'ultimo download ha piu di 30 giorni. Il portale OpenBDAP va
+# giu per giorni (503 il 05/09/2026, manutenzione dal 05/12/2026).
+_eta_bdap = _eta_massima("bdap/dettaglio/077014.json", lambda d: d.get("_data_download"),
+                         40, "download BDAP")            # rinnovo a 30gg + margine
+BDAP_NON_DISPONIBILE_GG = 3
+
+
+def _check_bdap(ora: datetime) -> str | None:
+    """Sentinella BDAP viva e senza errori, fonte non giu da troppo, dato recente.
+
+    Una fonte non disponibile da meno di BDAP_NON_DISPONIBILE_GG giorni non
+    grida: il fermo breve del portale MEF e' frequente e la sentinella
+    recupera da sola il giorno in cui torna.
+    """
+    d = _leggi("_diagnostics/bdap_release.json")
+    log = "Controllare /var/log/cruscotto-etl/bdap-sentinella.log"
+    if d is None:
+        return f"stato della sentinella assente o illeggibile. {log}"
+    eta = eta_giorni(d.get("ultimo_controllo"), ora)
+    if eta is None:
+        return f"ultimo_controllo illeggibile. {log}"
+    esito = str(d.get("esito") or "")
+    if esito == "aggiornamento_in_corso":
+        if eta > 2:
+            return f"aggiornamento in corso da {eta:.0f}gg: run interrotto? {log}"
+    elif eta > 2:
+        return f"sentinella ferma da {eta:.0f}gg (cadenza giornaliera). {log}"
+    elif esito == "errore":
+        return f"ultimo controllo con esito errore: {d.get('ultimo_errore')}. {log}"
+    elif esito == "fonte_non_disponibile":
+        nd = eta_giorni(d.get("non_disponibile_dal"), ora)
+        if nd is not None and nd > BDAP_NON_DISPONIBILE_GG:
+            return (f"portale OpenBDAP non disponibile da {nd:.0f}gg "
+                    f"({d.get('ultimo_errore')}): dato fermo all'ultimo download. {log}")
+    return _eta_bdap(ora)
+
+
 # Elenco comuni ISTAT (08/10/2026): fino a quel giorno l'anagrafica leggeva il
 # CSV fermo al 26/01/2024 mentre ISTAT aggiornava solo l'xlsx. L'ETL girava "ok"
 # e nessun controllo poteva accorgersene. Ora il bundle dichiara la data
@@ -526,8 +565,7 @@ CONTROLLI_CONTENUTO = {
     # mensili / settimanali: eta della data del dato
     "pnrr_progetti": _eta_massima("pnrr/077014.json", lambda d: d.get("data_estrazione"),
                                   150, "estrazione PNRR"),   # Italia Domani ~ ogni 2-3 mesi
-    "bdap": _eta_massima("bdap/dettaglio/077014.json", lambda d: d.get("_data_download"),
-                         40, "download BDAP"),               # cron mensile + cache 20gg
+    "bdap": _check_bdap,                                     # sentinella giornaliera
     "anncsu": _eta_massima("anncsu/077014.json", lambda d: d.get("_snapshot_date"),
                            50, "snapshot ANNCSU"),            # flusso mensile AdE
     # annuali: anno del dato non piu vecchio di (anno corrente - ritardo)
