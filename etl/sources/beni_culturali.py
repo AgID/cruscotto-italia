@@ -98,6 +98,7 @@ Usage:
 
 import argparse
 import json
+import re
 import time
 import unicodedata
 from collections import defaultdict
@@ -875,7 +876,8 @@ def repair_cache(cache_path: Path | None = None) -> int:
     return n_denom_changed + n_type_changed
 
 
-def fetch_arco_immobili(skip_cache: bool = False) -> list[dict]:
+def fetch_arco_immobili(skip_cache: bool = False,
+                        force_cache: bool = False) -> list[dict]:
     """Scarica tutti i beni immobili ArCo in 2 passate (core + dettagli)
     + parsing indirizzo + parsing WKT.
 
@@ -889,9 +891,11 @@ def fetch_arco_immobili(skip_cache: bool = False) -> list[dict]:
     today = datetime.now().strftime("%Y%m%d")
     cache_marker = CACHE_DIR / f"arco_immobili.{today}.ok"
 
-    if not skip_cache and cache_path.exists() and cache_marker.exists():
+    # force_cache (--skip-fetch): riusa la cache anche senza marker del giorno
+    if cache_path.exists() and (force_cache or (not skip_cache and cache_marker.exists())):
         data = json.loads(cache_path.read_text())
-        log.info("beni_culturali_cache_hit", path=str(cache_path), n=len(data))
+        log.info("beni_culturali_cache_hit", path=str(cache_path), n=len(data),
+                 forced=force_cache)
         return data
 
     log.info("beni_culturali_fetch_start", endpoint=SPARQL_ENDPOINT,
@@ -1806,6 +1810,73 @@ def build_all_shards(grouped: dict[str, list[dict]],
 # FASE 8 - Main CLI
 # =========================================================================
 
+# --- Dedup ArCo (14/12/2026) ------------------------------------------------
+# Il catalogo ICCD pubblica a volte piu' schede dello stesso bene (es. Castello
+# Tramontano a Matera: una scheda completa + due schede S284 vuote). Regole,
+# applicate SOLO a denominazioni con nome proprio (i nomi generici come
+# "palazzo" o "casa" indicano quasi sempre edifici diversi e restano tutti):
+#  1) stessa denominazione + stesso indirizzo + stesse coordinate -> resta la
+#     scheda piu' completa;
+#  2) scheda vuota (senza coordinate, foto e descrizione) con un omonimo
+#     completo nello stesso comune (nome normalizzato) -> scartata.
+_DEDUP_QUOTE = re.compile('["\u201c\u201d\u00ab\u00bb]')
+
+
+def _dedup_pulito(s):
+    s = _DEDUP_QUOTE.sub("", s or "")
+    s = re.sub(r"\([^)]*\)", " ", s)
+    m = re.match(r"^\s*([^,]+),\s*(.+)$", s)
+    if m and m.group(2).strip().lower().startswith(m.group(1).strip().lower()):
+        s = m.group(2)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _dedup_norm(s):
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _dedup_pulito(s).lower())).strip()
+
+
+def _dedup_specifico(s):
+    return any(t[:1].isupper() for t in _dedup_pulito(s).split()[1:])
+
+
+def _dedup_guscio(b):
+    return b.get("lat") is None and not b.get("image") and not b.get("descrizione")
+
+
+def _dedup_completezza(b):
+    return (b.get("lat") is not None, bool(b.get("image")), bool(b.get("descrizione")))
+
+
+def _dedup_arco(grouped: dict) -> tuple[int, int]:
+    """Deduplica in place i record ArCo per comune. Ritorna (esatti, gusci)."""
+    n_esatti = n_gusci = 0
+    for istat, beni in grouped.items():
+        tenuti, gruppi = [], {}
+        for b in beni:
+            if b.get("_fonte", "arco") != "arco" or not _dedup_specifico(b.get("denom")):
+                tenuti.append(b)
+                continue
+            k = ((b.get("denom") or "").strip(), b.get("addr_raw"), b.get("lat"), b.get("lon"))
+            gruppi.setdefault(k, []).append(b)
+        for g in gruppi.values():
+            g.sort(key=_dedup_completezza, reverse=True)
+            tenuti.append(g[0])
+            n_esatti += len(g) - 1
+        ricchi = {_dedup_norm(b.get("denom")) for b in tenuti
+                  if b.get("_fonte", "arco") == "arco" and not _dedup_guscio(b)
+                  and _dedup_specifico(b.get("denom"))}
+        finali = []
+        for b in tenuti:
+            if (b.get("_fonte", "arco") == "arco" and _dedup_guscio(b)
+                    and _dedup_specifico(b.get("denom"))
+                    and _dedup_norm(b.get("denom")) in ricchi):
+                n_gusci += 1
+                continue
+            finali.append(b)
+        grouped[istat] = finali
+    return n_esatti, n_gusci
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ETL Beni Culturali (ArCo Immobili tutelati MiC)",
@@ -1836,7 +1907,7 @@ def main() -> int:
     t_start = time.time()
 
     # FASE 1-2: fetch SPARQL (con cache)
-    beni = fetch_arco_immobili(skip_cache=False)
+    beni = fetch_arco_immobili(force_cache=args.skip_fetch)
     if not beni:
         log.error("beni_culturali_no_beni_fetched")
         return 1
@@ -1844,11 +1915,12 @@ def main() -> int:
     # FASE 3: REPAIR — type-resolve + clean_denom in-memory sulla cache.
     # Idempotente: rifare il repair sui dati gia' puliti non altera nulla.
     # Costa ~5-10 secondi (1 query SPARQL + iterazione locale).
-    if args.repair_only or not args.no_repair:
+    # --skip-fetch implica --no-repair: il repair interroga lo SPARQL MiC
+    if args.repair_only or not (args.no_repair or args.skip_fetch):
         n_repaired = repair_cache()
         log.info("beni_culturali_repair_applied", n_changed=n_repaired)
         # Ricarica beni post-repair (il file su disco e' stato riscritto)
-        beni = fetch_arco_immobili(skip_cache=False)
+        beni = fetch_arco_immobili(force_cache=True)
 
     if args.repair_only:
         log.info("beni_culturali_repair_only_done",
@@ -1856,7 +1928,11 @@ def main() -> int:
         return 0
 
     # snapshot date: oggi (dataset ArCo non espone Last-Modified utile)
-    snapshot_date = datetime.now().strftime("%Y-%m-%d")
+    # Data del dato = ultima scrittura della cache SPARQL (fetch o repair),
+    # non il giorno del run: con --skip-fetch resta quella dello scaricamento.
+    _arco_cache = CACHE_DIR / "arco_immobili.json"
+    snapshot_date = (datetime.fromtimestamp(_arco_cache.stat().st_mtime).strftime("%Y-%m-%d")
+                     if _arco_cache.exists() else datetime.now().strftime("%Y-%m-%d"))
     log.info("beni_culturali_snapshot_date", date=snapshot_date)
 
     # FASE 4: lookups (sigla, comune) -> istat
@@ -1877,6 +1953,12 @@ def main() -> int:
     grouped, n_unmatched = group_by_istat(
         beni, pair_to_istat, name_to_istats, soppressi
     )
+
+    # FASE 5b: dedup schede ArCo multiple dello stesso bene (prima di Cultural-ON)
+    n_dedup_esatti, n_dedup_gusci = _dedup_arco(grouped)
+    log.info("beni_culturali_dedup_arco",
+             n_dedup_esatti=n_dedup_esatti,
+             n_gusci_scartati=n_dedup_gusci)
 
     # Accodo Cultural-ON direttamente al grouped[istat]
     if cultural_on:
