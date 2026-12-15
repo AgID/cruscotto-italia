@@ -15,7 +15,7 @@ import { ValidationError } from "./lib/validate.js";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
-  id?: string | number | null;
+  id?: string | number;
   method: string;
   params?: Record<string, unknown>;
 }
@@ -65,15 +65,16 @@ export async function handleMcp(
     return new Response("Use POST with JSON-RPC payload", { status: 405 });
   }
 
-  let body: JsonRpcRequest;
+  let body: unknown;
+
   try {
-    body = (await req.json()) as JsonRpcRequest;
+    body = await req.json();
   } catch {
     return rpcError(null, -32700, "Parse error");
   }
 
-  if (body.jsonrpc !== "2.0" || !body.method) {
-    return rpcError(body.id ?? null, -32600, "Invalid Request");
+  if (!isJsonRpcRequest(body)) {
+    return rpcError(null, -32600, "Invalid Request");
   }
 
   // Streamable HTTP (spec 2025-06-18+): dopo initialize il client invia
@@ -145,12 +146,25 @@ export async function handleMcp(
           );
         }
       }
-      const params = body.params as { name?: ToolName; arguments?: Record<string, unknown> };
-      if (!params?.name || !(params.name in tools)) {
-        return rpcError(body.id ?? null, -32602, `Unknown tool: ${params?.name}`);
+      const params = body.params;
+
+      if (!params || !isRegisteredToolName(params.name)) {
+        return rpcError(body.id ?? null, -32602, "Unknown tool");
       }
+
       const tool = tools[params.name];
-      const args = (params.arguments ?? {}) as Record<string, unknown>;
+
+      const args = params.arguments === undefined
+        ? {}
+        : params.arguments;
+
+      if (!isPlainObject(args)) {
+        return rpcError(
+          body.id ?? null,
+          -32602,
+          "Invalid params: arguments must be an object"
+        );
+      }
       // Enforcement runtime di additionalProperties:false. Gli inputSchema
       // sono solo documentazione lato client: senza questo controllo un
       // argomento non dichiarato verrebbe ignorato in silenzio.
@@ -284,6 +298,39 @@ async function trackToolCall(
   }
 }
 
+/**
+ * MCP request IDs are strings or integers.
+ * An omitted ID identifies a notification.
+ */
+function isValidRequestId(value: unknown): value is string | number {
+  return typeof value === "string" ||
+    (typeof value === "number" && Number.isInteger(value));
+}
+
+/**
+ * Validate the untrusted JSON-RPC envelope before dispatch.
+ * Method-specific validation remains the responsibility of the dispatcher.
+ */
+function isJsonRpcRequest(value: unknown): value is JsonRpcRequest {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+
+  return value.jsonrpc === "2.0" &&
+    typeof value.method === "string" &&
+    value.method.length > 0 &&
+    (value.id === undefined || isValidRequestId(value.id)) &&
+    (value.params === undefined || isPlainObject(value.params));
+}
+
+/**
+ * Only explicitly registered tools may be dispatched.
+ */
+function isRegisteredToolName(value: unknown): value is ToolName {
+  return typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(tools, value);
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -298,7 +345,7 @@ function unknownArgKeys(
 ): string[] {
   const props = (inputSchema.properties ?? {}) as Record<string, unknown>;
   return Object.keys(args)
-    .filter((k) => !(k in props))
+    .filter((k) => !Object.prototype.hasOwnProperty.call(props, k))
     .slice(0, 5)
     .map((k) => `'${k.slice(0, 40)}'`);
 }
