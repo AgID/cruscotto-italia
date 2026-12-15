@@ -35,6 +35,9 @@ simple = { limit = 60, period = 60 }
 
 # Variables (non-secret)
 [vars]
+# Origini browser autorizzate per il solo endpoint MCP.
+MCP_ALLOWED_ORIGINS = "https://cruscotto-italia.dati.gov.it"
+MCP_ALLOW_LOCAL_ORIGINS = "false"
 LOG_LEVEL = "info"
 CACHE_TTL_SECONDS = "3600"
 RATE_LIMIT_RPM = "60"
@@ -51,5 +54,8 @@ enabled = true
 name = "cruscotto-italia-mcp-prod"
 
 [env.production.vars]
+# Origini browser autorizzate per il solo endpoint MCP.
+MCP_ALLOWED_ORIGINS = "https://cruscotto-italia.dati.gov.it"
+MCP_ALLOW_LOCAL_ORIGINS = "false"
 LOG_LEVEL = "warn"
 DATA_BASE_URL = "https://cruscotto-italia.dati.gov.it/data"
