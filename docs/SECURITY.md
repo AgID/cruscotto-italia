@@ -34,10 +34,17 @@ query. La validazione è centralizzata nel modulo
 [`worker/src/lib/validate.ts`](../worker/src/lib/validate.ts) e applicata
 dagli handler dei tool **all'inizio dell'esecuzione**.
 
-I JSON Schema dichiarati negli `inputSchema` dei tool MCP servono
-unicamente da **documentazione per il client LLM** (tools/list response):
-**non sono utilizzati come meccanismo di sicurezza**, dato che il
-dispatcher JSON-RPC (`worker/src/mcp.ts`) non li enforce.
+Gli `inputSchema` dei tool MCP sono utilizzati sia come documentazione
+per il client sia come vincoli applicati dal dispatcher JSON-RPC prima
+dell'esecuzione degli handler.
+
+Il modulo [`worker/src/lib/input-schema.ts`](../worker/src/lib/input-schema.ts)
+implementa il sottoinsieme di JSON Schema necessario agli otto tool
+attualmente esposti. Gli schemi non supportati vengono rifiutati in modo
+controllato (fail-closed).
+
+La validazione strutturale non sostituisce i validatori semantici
+specifici dei tool, che rimangono applicati dagli handler.
 
 ### Pattern di validazione
 
@@ -266,3 +273,109 @@ iniettato server-side dal Worker, non è esposto al client.
   - Distinzione `validation_error` da `error` applicativo in `mcp.ts`
   - Counter KV dedicato `analytics-validation-err:*`
   - Anti path-traversal su parametri stringa con caratteri ammessi
+
+
+## Sicurezza del protocollo e del trasporto MCP
+
+### Validazione JSON-RPC
+
+Il dispatcher verifica la struttura dei messaggi JSON-RPC prima
+dell'esecuzione dei metodi applicativi. Gli identificativi validi
+vengono preservati nelle risposte.
+
+Le notifiche accettate ricevono HTTP 202 senza corpo. I metodi
+applicativi inviati senza identificativo non vengono eseguiti.
+Il server rimane stateless e non implementa la cancellazione
+effettiva delle operazioni in corso.
+
+### Limite dimensionale delle richieste
+
+Il modulo `worker/src/lib/http-body.ts` applica un limite di
+65.536 byte (64 KiB) al corpo delle richieste MCP.
+
+Il controllo utilizza sia il Content-Length, quando numerico,
+sia il conteggio effettivo dei byte durante la lettura incrementale
+dello stream. Al superamento del limite viene restituito HTTP 413.
+
+Un Content-Length non numerico non disabilita il limite effettivo.
+La validazione del framing HTTP compete anche al runtime e
+all'infrastruttura di distribuzione.
+
+### Header HTTP
+
+Il trasporto richiede Content-Type application/json, con eventuale
+parametro charset UTF-8. I tipi non supportati ricevono HTTP 415.
+
+La negoziazione Accept verifica che il client possa ricevere JSON.
+Le richieste incompatibili ricevono HTTP 406.
+
+Per compatibilita' con i client esistenti sono consentiti anche
+Accept assente, application/json e wildcard compatibili.
+
+Il parser implementa un sottoinsieme esplicito della grammatica
+HTTP. Il trasporto non implementa risposte SSE.
+
+Le versioni MCP non supportate, al di fuori della negoziazione
+initialize, ricevono HTTP 400. Il valore non supportato non viene
+riprodotto nel messaggio pubblico di errore.
+
+### Politica Origin e CORS
+
+La politica si applica esclusivamente all'endpoint /mcp.
+
+Le richieste senza Origin rimangono consentite, preservando
+l'accesso dei client server-to-server.
+
+Le richieste browser devono provenire dalla stessa origine del
+server oppure da un'origine esplicitamente autorizzata.
+
+Configurazione Wrangler:
+
+```toml
+MCP_ALLOWED_ORIGINS = "https://cruscotto-italia.dati.gov.it"
+MCP_ALLOW_LOCAL_ORIGINS = "false"
+```
+
+MCP_ALLOWED_ORIGINS accetta origini canoniche separate da virgola.
+Non sono supportate wildcard dei domini.
+
+Le origini non autorizzate, malformate o con valore null ricevono
+HTTP 403 senza autorizzazione CORS.
+
+Le risposte alle origini autorizzate riportano l'origine esatta
+e Vary: Origin. Le richieste senza Origin mantengono il wildcard
+per compatibilita'. Non vengono abilitate credenziali CORS.
+
+La cache del preflight MCP ha durata di 600 secondi.
+La politica Origin viene comunque verificata a ogni richiesta.
+
+Per lo sviluppo locale, MCP_ALLOW_LOCAL_ORIGINS puo' essere
+impostata esplicitamente a "true". L'eccezione automatica richiede
+che sia l'origine sia la destinazione siano loopback.
+
+La validazione Origin non costituisce autenticazione.
+La politica degli altri endpoint rimane invariata.
+
+### Gestione degli errori del trasporto
+
+Il routing MCP intercetta i rigetti asincroni non gestiti
+del dispatcher e del rate limiter, restituendo una risposta
+HTTP 500 generica e applicando la politica CORS.
+
+La revisione generale degli errori applicativi e della telemetria
+rimane distinta dalla protezione del trasporto.
+
+### Qualificazione e limiti
+
+La qualificazione automatizzata locale comprende 605 test
+distribuiti su 15 suite, inclusi i 56 test della baseline originale.
+
+Le verifiche utilizzano richieste sintetiche, stream in memoria
+e binding simulati, senza interrogare i servizi pubblici.
+
+I risultati non costituiscono una certificazione di sicurezza
+ne' una verifica dell'infrastruttura Cloudflare in produzione.
+
+La politica restrittiva delle origini browser deve essere valutata
+rispetto alle integrazioni esterne legittime prima della
+distribuzione.

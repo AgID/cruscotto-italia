@@ -189,7 +189,7 @@ describe("handleMcp — tools/call", () => {
   });
 
   it("body non JSON -> -32700", async () => {
-    const req = new Request("https://mcp.test/mcp", { method: "POST", body: "{nope" });
+    const req = new Request("https://mcp.test/mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{nope" });
     const res = await handleMcp(req, envMock, ctxMock);
     const j = (await res.json()) as any;
     expect(j.error.code).toBe(-32700);

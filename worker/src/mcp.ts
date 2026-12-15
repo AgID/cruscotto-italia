@@ -13,6 +13,8 @@ import { tools, READ_ONLY_ANNOTATIONS, type ToolName } from "./tools/index.js";
 import { tryConsume } from "./lib/ratelimit.js";
 import { ValidationError } from "./lib/validate.js";
 import { validateInputSchema } from "./lib/input-schema.js";
+import { BodyTooLargeError, readMcpJson } from "./lib/http-body.js";
+import { acceptsJson, isJsonContentType } from "./lib/http-headers.js";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -66,11 +68,45 @@ export async function handleMcp(
     return new Response("Use POST with JSON-RPC payload", { status: 405 });
   }
 
+  // Verifica gli header prima della lettura del corpo HTTP.
+  if (!isJsonContentType(req.headers.get("content-type"))) {
+    return new Response("Unsupported media type", {
+      status: 415,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
+
+  if (!acceptsJson(req.headers.get("accept"))) {
+    return new Response("Not acceptable", {
+      status: 406,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
+
   let body: unknown;
 
   try {
-    body = await req.json();
-  } catch {
+    body = await readMcpJson(req);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) {
+      return new Response("Request body too large", {
+        status: 413,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
     return rpcError(null, -32700, "Parse error");
   }
 
@@ -88,10 +124,20 @@ export async function handleMcp(
     hdrVersion !== null &&
     !SUPPORTED_PROTOCOL_VERSIONS.includes(hdrVersion)
   ) {
+    if (body.id === undefined) {
+      return new Response(null, {
+        status: 400,
+        headers: {
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
     return rpcError(
-      body.id ?? null,
+      body.id,
       -32600,
-      `Unsupported MCP-Protocol-Version: ${hdrVersion.slice(0, 20)}`,
+      "Unsupported MCP-Protocol-Version",
       { supported: SUPPORTED_PROTOCOL_VERSIONS },
       400
     );
