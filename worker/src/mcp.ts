@@ -97,6 +97,20 @@ export async function handleMcp(
     );
   }
 
+  // Le notifiche JSON-RPC non hanno un identificativo e non
+  // devono generare una risposta JSON-RPC. Il server stateless
+  // non mantiene operazioni o sessioni da aggiornare.
+  // Non eseguire metodi applicativi inviati senza identificativo.
+  if (body.id === undefined) {
+    return new Response(null, {
+      status: 202,
+      headers: {
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
+
   switch (body.method) {
     case "initialize": {
       const requestedVersion = (body.params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
