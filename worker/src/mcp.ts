@@ -12,6 +12,7 @@ import type { Env } from "./index.js";
 import { tools, READ_ONLY_ANNOTATIONS, type ToolName } from "./tools/index.js";
 import { tryConsume } from "./lib/ratelimit.js";
 import { ValidationError } from "./lib/validate.js";
+import { validateInputSchema } from "./lib/input-schema.js";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -165,16 +166,25 @@ export async function handleMcp(
           "Invalid params: arguments must be an object"
         );
       }
-      // Enforcement runtime di additionalProperties:false. Gli inputSchema
-      // sono solo documentazione lato client: senza questo controllo un
-      // argomento non dichiarato verrebbe ignorato in silenzio.
-      const unknownArgs = unknownArgKeys(args, tool.inputSchema);
-      if (unknownArgs.length > 0) {
+      // Applica i vincoli dichiarati nello schema prima del consumo
+      // della quota aggiuntiva e dell'esecuzione del tool.
+      const validation = validateInputSchema(args, tool.inputSchema);
+
+      if (validation.kind === "unsupported") {
+        _ctx.waitUntil(trackToolCall(req, env, params.name, args, "error"));
+        return rpcError(
+          body.id ?? null,
+          -32603,
+          "Internal error"
+        );
+      }
+
+      if (validation.kind === "invalid") {
         _ctx.waitUntil(trackToolCall(req, env, params.name, args, "validation_error"));
         return rpcError(
           body.id ?? null,
           -32602,
-          `Invalid params: unknown argument(s) ${unknownArgs.join(", ")} for tool '${params.name}'`
+          `Invalid params: ${validation.message} for tool '${params.name}'`
         );
       }
       const cost = TOOL_COST[params.name] ?? 1;
@@ -333,21 +343,6 @@ function isRegisteredToolName(value: unknown): value is ToolName {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-/**
- * Chiavi di `args` non dichiarate in `inputSchema.properties`.
- * Nomi troncati a 40 char per non riflettere input arbitrario nel messaggio.
- */
-function unknownArgKeys(
-  args: Record<string, unknown>,
-  inputSchema: Record<string, unknown>
-): string[] {
-  const props = (inputSchema.properties ?? {}) as Record<string, unknown>;
-  return Object.keys(args)
-    .filter((k) => !Object.prototype.hasOwnProperty.call(props, k))
-    .slice(0, 5)
-    .map((k) => `'${k.slice(0, 40)}'`);
 }
 
 function rpcOk(id: string | number | null | undefined, result: unknown): Response {

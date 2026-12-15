@@ -3,9 +3,9 @@
  * CERT-AgID "Analisi di sicurezza su implementazioni MCP open source"
  * (paper aprile 2026, raccomandazione 1: Validazione vincolante).
  *
- * I JSON Schema dichiarati negli inputSchema dei tool sono SOLO
- * documentazione client-side: non vengono enforced dal dispatcher
- * JSON-RPC (mcp.ts). Per evitare SSRF, path traversal e simili
+ * Il dispatcher JSON-RPC applica i vincoli strutturali dichiarati
+ * negli inputSchema dei tool. Questo modulo mantiene i controlli
+ * semantici specifici. Per evitare SSRF, path traversal e simili
  * (CERT-AgID raccomandazione 2: Allowlist restrittive), ogni
  * handler DEVE validare runtime gli argomenti via le funzioni
  * di questo modulo PRIMA di usarli per costruire key R2 o filtri.
