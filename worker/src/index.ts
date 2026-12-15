@@ -55,10 +55,10 @@ export default {
     // Routing
     try {
       if (url.pathname === "/" || url.pathname === "/info") {
-        return handleInfo(req, env);
+        return await handleInfo(req, env);
       }
       if (url.pathname === "/health") {
-        return handleHealth(req, env);
+        return await handleHealth(req, env);
       }
       if (url.pathname === "/mcp") {
         // HEAD e GET senza text/event-stream: stessa risposta della radice
@@ -72,10 +72,10 @@ export default {
           }
           return info;
         }
-        return handleMcp(req, env, ctx);
+        return await handleMcp(req, env, ctx);
       }
       if (url.pathname.startsWith("/admin/")) {
-        return handleAdmin(req, env);
+        return await handleAdmin(req, env);
       }
       // Pass-through R2 per shard ANNCSU FULL (Opzione C):
       // /data/anncsu_full/<istat>.json → R2 anncsu_full/<istat>.json
@@ -84,21 +84,29 @@ export default {
       if (annFullMatch && req.method === "GET") {
         // CERT-AgID-VA-02 #2: passthrough pesante (shard fino a ~50MB) -> costo 10
         if (!(await tryConsume(req, env, 9))) return http429(env);
-        return handleDataAnncsuFull(annFullMatch[1], env);
+        return await handleDataAnncsuFull(annFullMatch[1], env);
       }
       // Skills (file di documentazione zippati, R2 prefix 'skills/'):
       // /skills/<name>.zip → R2 skills/<name>.zip
       // Validazione: alfanumerico, '-', '.', con suffisso .zip (no path traversal).
       const skillMatch = url.pathname.match(/^\/skills\/([a-zA-Z0-9._-]+\.zip)$/);
       if (skillMatch && req.method === "GET") {
-        return handleDataSkill(skillMatch[1], env);
+        return await handleDataSkill(skillMatch[1], env);
       }
       return new Response("Not Found", { status: 404 });
     } catch (err) {
       console.error("Unhandled error:", err);
       return new Response(
-        JSON.stringify({ error: "internal_error", message: String(err) }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
+        JSON.stringify({ error: "internal_error" }),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Allow-Origin": "*",
+          },
+        }
       );
     }
   },

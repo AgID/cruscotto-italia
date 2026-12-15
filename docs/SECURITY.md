@@ -34,10 +34,17 @@ query. La validazione è centralizzata nel modulo
 [`worker/src/lib/validate.ts`](../worker/src/lib/validate.ts) e applicata
 dagli handler dei tool **all'inizio dell'esecuzione**.
 
-I JSON Schema dichiarati negli `inputSchema` dei tool MCP servono
-unicamente da **documentazione per il client LLM** (tools/list response):
-**non sono utilizzati come meccanismo di sicurezza**, dato che il
-dispatcher JSON-RPC (`worker/src/mcp.ts`) non li enforce.
+Gli `inputSchema` dei tool MCP sono utilizzati sia come documentazione
+per il client sia come vincoli applicati dal dispatcher JSON-RPC prima
+dell'esecuzione degli handler.
+
+Il modulo [`worker/src/lib/input-schema.ts`](../worker/src/lib/input-schema.ts)
+implementa il sottoinsieme di JSON Schema necessario agli otto tool
+attualmente esposti. Gli schemi non supportati vengono rifiutati in modo
+controllato (fail-closed).
+
+La validazione strutturale non sostituisce i validatori semantici
+specifici dei tool, che rimangono applicati dagli handler.
 
 ### Pattern di validazione
 
@@ -266,3 +273,59 @@ iniettato server-side dal Worker, non è esposto al client.
   - Distinzione `validation_error` da `error` applicativo in `mcp.ts`
   - Counter KV dedicato `analytics-validation-err:*`
   - Anti path-traversal su parametri stringa con caratteri ammessi
+
+
+## Sicurezza del protocollo e del trasporto MCP
+
+### Validazione JSON-RPC
+
+Il dispatcher verifica la struttura dei messaggi JSON-RPC prima
+dell'esecuzione dei metodi applicativi. Gli identificativi validi
+vengono preservati nelle risposte.
+
+Le notifiche accettate ricevono HTTP 202 senza corpo. I metodi
+applicativi inviati senza identificativo non vengono eseguiti.
+Il server rimane stateless e non implementa la cancellazione
+effettiva delle operazioni in corso.
+
+### Limite dimensionale delle richieste
+
+Il modulo `worker/src/lib/http-body.ts` applica un limite di
+65.536 byte (64 KiB) al corpo delle richieste MCP.
+
+Il controllo utilizza sia il Content-Length, quando numerico,
+sia il conteggio effettivo dei byte durante la lettura incrementale
+dello stream. Al superamento del limite viene restituito HTTP 413.
+
+Un Content-Length non numerico non disabilita il limite effettivo.
+La validazione del framing HTTP compete anche al runtime e
+all'infrastruttura di distribuzione.
+
+### Header HTTP
+
+Il trasporto richiede Content-Type application/json, con eventuale
+parametro charset UTF-8. I tipi non supportati ricevono HTTP 415.
+
+La negoziazione Accept verifica che il client possa ricevere JSON.
+Le richieste incompatibili ricevono HTTP 406.
+
+Per compatibilita' con i client esistenti sono consentiti anche
+Accept assente, application/json e wildcard compatibili.
+
+Il parser implementa un sottoinsieme esplicito della grammatica
+HTTP. Il trasporto non implementa risposte SSE.
+
+Le versioni MCP non supportate, al di fuori della negoziazione
+initialize, ricevono HTTP 400. Il valore non supportato non viene
+riprodotto nel messaggio pubblico di errore.
+
+### Origin e CORS
+
+L'endpoint /mcp resta interrogabile da qualsiasi origine browser
+(`Access-Control-Allow-Origin: *`): il servizio e' pubblico, in sola
+lettura e senza credenziali.
+
+### Gestione degli errori del trasporto
+
+Il routing attende il completamento degli handler: gli errori non
+gestiti ricevono una risposta HTTP 500 generica, senza dettagli interni.
