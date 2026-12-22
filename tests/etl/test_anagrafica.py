@@ -14,7 +14,7 @@ def test_etl_version():
 
 
 def test_anagrafica_constants():
-    assert "istat.it" in anagrafica.ISTAT_COMUNI_CSV
+    assert "istat.it" in anagrafica.ISTAT_COMUNI_XLSX
     assert "indicepa.gov.it" in anagrafica.IPA_CKAN_BASE
     assert "CruscottoItalia-ETL" in anagrafica.USER_AGENT
 

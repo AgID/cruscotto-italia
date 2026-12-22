@@ -197,7 +197,7 @@ def candidati_lettura(cod) -> list[str]:
         vigente = v["nuovo"]
     else:
         return [c]
-    return [vigente] + _predecessori.get(vigente, [])
+    return [vigente, *_predecessori.get(vigente, [])]
 
 
 def trova_file(modello: str, cod) -> tuple[Path, str] | None:

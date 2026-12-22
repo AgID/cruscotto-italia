@@ -71,9 +71,16 @@ def test_anac_archivio_bdncp(fc, tmp_path):
 
 
 def test_bdap_eta_download(fc, tmp_path):
+    def sentinella(giorno):
+        _scrivi(tmp_path, "_diagnostics/bdap_release.json",
+                {"ultimo_controllo": f"{giorno}T00:00:00+00:00", "esito": "ok"})
+
     _scrivi(tmp_path, "bdap/dettaglio/077014.json", {"_data_download": "2026-10-05"})
+    assert "sentinella" in fc.controlli_contenuto("bdap", _ora("2026-11-10"))[0]
+    sentinella("2026-11-10")
     assert fc.controlli_contenuto("bdap", _ora("2026-11-10")) == []
-    assert fc.controlli_contenuto("bdap", _ora("2026-11-20"))
+    sentinella("2026-11-20")
+    assert "download BDAP" in fc.controlli_contenuto("bdap", _ora("2026-11-20"))[0]
 
 
 def test_turismo_anno_minimo(fc, tmp_path):
