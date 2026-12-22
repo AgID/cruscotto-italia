@@ -12,7 +12,7 @@ import type { Env } from "./index.js";
 import { tools, READ_ONLY_ANNOTATIONS, type ToolName } from "./tools/index.js";
 import { tryConsume } from "./lib/ratelimit.js";
 import { ValidationError } from "./lib/validate.js";
-import { validateInputSchema } from "./lib/input-schema.js";
+import { normalizeArgs, validateInputSchema } from "./lib/input-schema.js";
 import { BodyTooLargeError, readMcpJson } from "./lib/http-body.js";
 import { acceptsJson, isJsonContentType } from "./lib/http-headers.js";
 
@@ -164,7 +164,7 @@ export async function handleMcp(
       return rpcOk(body.id, {
         protocolVersion: negotiatedVersion,
         capabilities: { tools: {} },
-        serverInfo: { name: "cruscotto-italia-mcp", version: "0.21.6" },
+        serverInfo: { name: "cruscotto-italia-mcp", version: "0.21.8" },
         instructions: SERVER_INSTRUCTIONS,
       });
     }
@@ -215,17 +215,20 @@ export async function handleMcp(
 
       const tool = tools[params.name];
 
-      const args = params.arguments === undefined
+      const rawArgs = params.arguments === undefined
         ? {}
         : params.arguments;
 
-      if (!isPlainObject(args)) {
+      if (!isPlainObject(rawArgs)) {
         return rpcError(
           body.id ?? null,
           -32602,
           "Invalid params: arguments must be an object"
         );
       }
+      // Null facoltativi e interi in formato testo: vedi normalizeArgs.
+      const args = normalizeArgs(rawArgs, tool.inputSchema);
+
       // Applica i vincoli dichiarati nello schema prima del consumo
       // della quota aggiuntiva e dell'esecuzione del tool.
       const validation = validateInputSchema(args, tool.inputSchema);

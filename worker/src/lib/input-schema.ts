@@ -4,6 +4,7 @@
  * Non costituisce un'implementazione completa di JSON Schema.
  * I costrutti non supportati vengono rifiutati esplicitamente.
  * Non modifica gli argomenti e non applica valori di default.
+ * Le tolleranze per i client sono in normalizeArgs, da applicare prima.
  */
 
 type Schema = Record<string, unknown>;
@@ -282,4 +283,47 @@ export function validateInputSchema(
     // non un errore imputabile al client.
     return { kind: "unsupported" };
   }
+}
+
+/** Intero decimale in formato testo, entro la precisione di Number. */
+const INTEGER_TEXT = /^[+-]?[0-9]{1,15}$/;
+
+/**
+ * Tolleranze per client che serializzano gli argomenti in modo lasco:
+ * - parametro facoltativo a null: trattato come assente;
+ * - intero in formato testo ("10"): convertito in numero.
+ *
+ * Restituisce una copia e tocca solo i parametri dichiarati nello schema.
+ * Tutto il resto arriva invariato a validateInputSchema, che lo rifiuta.
+ */
+export function normalizeArgs(args: Schema, schema: Schema): Schema {
+  // Lo spread conserva come proprieta' ordinaria anche una chiave "__proto__".
+  const normalized: Schema = { ...args };
+
+  if (!isObject(schema.properties)) {
+    return normalized;
+  }
+
+  const required = Array.isArray(schema.required) ? schema.required : [];
+
+  for (const [name, property] of Object.entries(schema.properties)) {
+    if (!hasOwn(normalized, name)) {
+      continue;
+    }
+
+    const value = normalized[name];
+
+    if (value === null && !required.includes(name)) {
+      delete normalized[name];
+    } else if (
+      typeof value === "string" &&
+      isObject(property) &&
+      property.type === "integer" &&
+      INTEGER_TEXT.test(value.trim())
+    ) {
+      normalized[name] = Number(value);
+    }
+  }
+
+  return normalized;
 }

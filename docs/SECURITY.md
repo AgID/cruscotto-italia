@@ -43,6 +43,11 @@ implementa il sottoinsieme di JSON Schema necessario agli otto tool
 attualmente esposti. Gli schemi non supportati vengono rifiutati in modo
 controllato (fail-closed).
 
+Prima della validazione `normalizeArgs` applica due tolleranze per i
+client: un parametro facoltativo a `null` vale come assente e un intero
+in formato testo (`"10"`) viene convertito. Minimi e massimi si applicano
+al valore convertito.
+
 La validazione strutturale non sostituisce i validatori semantici
 specifici dei tool, che rimangono applicati dagli handler.
 

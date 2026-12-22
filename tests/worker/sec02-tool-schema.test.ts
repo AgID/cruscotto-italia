@@ -121,14 +121,8 @@ const invalidCases: SchemaCase[] = [
   ["query troppo breve", "search_comune", {
     query: "ab",
   }],
-  ["limite come stringa", "search_comune", {
-    query: "Lecce", limit: "10",
-  }],
   ["limite booleano", "search_comune", {
     query: "Lecce", limit: true,
-  }],
-  ["limite nullo", "search_comune", {
-    query: "Lecce", limit: null,
   }],
   ["limite frazionario", "search_comune", {
     query: "Lecce", limit: 1.5,
@@ -156,9 +150,6 @@ const invalidCases: SchemaCase[] = [
   ["denominazione troppo breve", "comune_kpi", {
     denominazione: "A",
   }],
-  ["denominazione nulla", "comune_kpi", {
-    denominazione: null,
-  }],
 
   // comune_dashboard
   ["ISTAT numerico", "comune_dashboard", {
@@ -185,9 +176,6 @@ const invalidCases: SchemaCase[] = [
   ["civico numerico", "anncsu_civico_search", {
     istat_code: "075035", civico: 12,
   }],
-  ["limite nullo", "anncsu_civico_search", {
-    istat_code: "075035", limit: null,
-  }],
   ["limite inferiore al minimo", "anncsu_civico_search", {
     istat_code: "075035", limit: 0,
   }],
@@ -208,18 +196,10 @@ const invalidCases: SchemaCase[] = [
   ["variabile non testuale", "censimento_sezione_search", {
     istat_code: "075035", var_name: true,
   }],
-  ["denominatore nullo", "censimento_sezione_search", {
-    istat_code: "075035",
-    var_name: "P1",
-    denominator_var: null,
-  }],
   ["ordine non ammesso", "censimento_sezione_search", {
     istat_code: "075035",
     var_name: "P1",
     order: "invalid",
-  }],
-  ["top come stringa", "censimento_sezione_search", {
-    istat_code: "075035", var_name: "P1", top: "10",
   }],
   ["top inferiore al minimo", "censimento_sezione_search", {
     istat_code: "075035", var_name: "P1", top: 0,
