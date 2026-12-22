@@ -6,7 +6,7 @@
 
 Il presente documento descrive come l'implementazione del Model Context
 Protocol server di Cruscotto Italia
-(`https://cruscotto-italia-mcp.dati.gov.it/mcp`) implementa le 4
+(`https://cruscotto-italia-mcp.agid.workers.dev/mcp`) implementa le 4
 raccomandazioni formali emanate dal CERT-AgID nel paper di aprile 2026,
 relative alla mitigazione delle vulnerabilità di tipo Server-Side
 Request Forgery (SSRF) e simili negli MCP server pubblici.

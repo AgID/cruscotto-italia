@@ -490,7 +490,7 @@ e nella pagina pubblica `about.html` con link diretti alle fonti.
 
 ## Contribuire
 
-Issue e PR benvenuti. Per discussioni di design aprire una Discussion.
+Issue e PR benvenuti. Anche per le proposte di design aprire una issue.
 Pattern di commit: [Conventional Commits](https://www.conventionalcommits.org/).
 
 ---

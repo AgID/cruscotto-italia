@@ -495,7 +495,7 @@ sources.
 
 ## Contributing
 
-Issues and PRs are welcome. For design discussions, open a Discussion.
+Issues and PRs are welcome. For design proposals, open an issue as well.
 Commit convention: [Conventional Commits](https://www.conventionalcommits.org/).
 
 ---
